@@ -113,3 +113,5 @@ textarea{min-height:7rem;resize:vertical}
 .duel .poster{flex:1 1 0;min-height:0;max-height:23dvh;width:86vw;aspect-ratio:auto;flex-direction:row;align-items:center}
 .duel .poster svg{flex:0 0 42%;width:42%;height:100%;padding:8px}
 .duel .poster b,.duel .poster.long b{font-size:1.15rem}.duel .poster .cap span{font-size:1rem}}
+.host .count{margin:0 0 1.6rem;max-width:none}.host .count td{border-color:#17100c33}
+.host h3{font-size:1.4rem}

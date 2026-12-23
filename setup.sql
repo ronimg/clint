@@ -91,9 +91,10 @@ begin
   elsif p_action <> 'state' then raise exception 'bad_action';
   end if;
   select * into s from public.ballot_settings where id = 1;
-  -- Picks are deliberately left out: the host doesn't get to peek either.
+  -- Only the host key gets the picks before the premiere.
   return json_build_object('revealed', s.revealed, 'deadline', s.deadline,
-    'voters', (select coalesce(json_agg(json_build_object('token', r.token, 'name', r.name) order by b.cast_at), '[]'::json)
+    'voters', (select coalesce(json_agg(json_build_object('token', r.token, 'name', r.name,
+                 'acting', b.acting, 'directing', b.directing, 'moment', b.moment) order by b.cast_at), '[]'::json)
                from public.ballot_votes b join public.ballot_voters r on r.token = b.token));
 end $$;
 

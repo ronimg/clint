@@ -216,16 +216,23 @@ function credits(ballots, back) {
 async function hostPage(key, state) {
   const s = state || await host(key), n = s.voters.length;
   const run = async (a, v) => { try { hostPage(key, await host(key, a, v)); } catch { toast('That didn’t save. Check your connection and try again.'); } };
+  const stale = n && !s.voters[0].acting, y = $('.host') ? scrollY : 0;
+  const pick = (v, c) => esc(byId[v[c]]?.title || 'Unknown film');
+  const table = c => `<table class="count"><caption>${CAT[c]}</caption>${tally(s.voters, c).rows.map(x => `<tr><td>${esc(x.film.title)}</td><td>${x.votes}</td></tr>`).join('')}</table>`;
   show(`<div class="wrap"><h1>Host’s saddlebag</h1>
-    <p style="margin-top:1rem">You can see who voted, but not what they picked. Keep this page’s address to yourself, and share the invite below instead.</p>
+    <p style="margin-top:1rem">Only this page shows results before the premiere. Keep its address to yourself, and share the invite below instead.</p>
     <div class="host"><div><section class="stack"><h2>Send the invite</h2><p>One link for everyone. Anyone who gets it can vote and forward it.</p>${share(s.deadline)}
       <label>Voting deadline (shown to voters, doesn’t lock the ballot)<input type="date" id="deadline" value="${esc(s.deadline || '')}"></label></section>
-      <section class="stack"><h2>${n ? plural(n) : 'No votes yet'}</h2>${n ? `<ul class="roster">${s.voters.map((v, i) => `<li><span>${esc(v.name)}</span><button class="link" data-rm="${i}" aria-label="Remove ${esc(v.name)}’s ballot">Remove</button></li>`).join('')}</ul><p>Removing a ballot lets that person vote again.</p>` : '<p>Voters appear here once they cast a ballot.</p>'}<button class="btn small line" id="refresh">Refresh</button></section></div>
+      <section class="stack"><h2>${n ? `${plural(n)} so far` : 'No votes yet'}</h2>${stale ? '<p class="err">To see picks here, run the updated setup.sql in Supabase.</p>' : n ? `<p>Updates by itself every 15 seconds.</p>${table('acting')}${table('directing')}<h3>Who picked what</h3>` : ''}${n ? `<ul class="roster">${s.voters.map((v, i) => `<li><span><strong>${esc(v.name)}</strong>${stale ? '' : `<br>Acting: ${pick(v, 'acting')}<br>Directing: ${pick(v, 'directing')}${v.moment ? `<br>“It made my day when ${esc(v.moment)}”` : ''}`}</span><button class="link" data-rm="${i}" aria-label="Remove ${esc(v.name)}’s ballot">Remove</button></li>`).join('')}</ul><p>Removing a ballot lets that person vote again.</p>` : '<p>Voters appear here once they cast a ballot.</p>'}<button class="btn small line" id="refresh">Refresh</button></section></div>
     <div><section class="stack"><h2>For a Few Votes More</h2><p>A poster for the group chat when votes slow down.</p><canvas width="900" height="1200" role="img" aria-label="Wanted poster asking for more voters"></canvas><button class="btn dark" id="save">Download the poster</button></section>
       <section class="stack"><h2>The premiere</h2>${s.revealed
         ? '<p>The results are open. The link now plays the standoff for everyone.</p><div class="row"><button class="btn line" id="seal">Seal the results again</button></div>'
         : `<p>This closes voting and turns the link into the standoff. Do it when you’re all together.</p><div class="row"><button class="btn" id="reveal" ${n ? '' : 'disabled'}>Call the premiere</button></div>`}
         <button class="link" id="rehearse">Rehearse the standoff with made-up votes</button></section></div></div></div>`);
+  scrollTo(0, y);
+  const page = $('.host');
+  poll = setInterval(async () => { try { const m = await host(key);
+    if (page.isConnected && document.activeElement !== $('#deadline') && JSON.stringify(m) !== JSON.stringify(s)) hostPage(key, m); } catch {} }, 15000);
   wireCopy(s.deadline);
   $$('[data-rm]').forEach(b => b.onclick = () => { const v = s.voters[b.dataset.rm]; if (confirm(`Delete ${v.name}’s ballot? This can’t be undone, but they can vote again.`)) run('remove', v.token); });
   $('#deadline').onchange = e => run('deadline', e.target.value);

@@ -37,7 +37,7 @@ function fake(fn, a) {
     if (a.p_action === 'deadline') s.deadline = a.p_value || null;
     if (a.p_action === 'reveal') s.revealed = a.p_value === 'true';
     save();
-    return { revealed: s.revealed, deadline: s.deadline, voters: s.votes.map(v => ({ token: v.token, name: v.name })) };
+    return { revealed: s.revealed, deadline: s.deadline, voters: s.votes };
   }
   const me = s.votes.find(v => v.token === a.p_token);
   if (fn === 'ballot_cast') {
