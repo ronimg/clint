@@ -1,5 +1,5 @@
 import { LISTS, byId, cowboy, squint } from './films.js';
-import { getState, castVote, host, tally, sample, connected, demo } from './store.js';
+import { getState, getTown, castVote, host, tally, sample, connected, demo } from './store.js';
 
 const app = document.getElementById('app'), $ = (s, el = app) => el.querySelector(s), $$ = (s, el = app) => [...el.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -25,7 +25,6 @@ const poster = (f, cat, tag = 'div', attrs = '') => `<${tag} class="poster p-${f
 const day = d => new Date(d + 'T12:00').toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
 const message = (h, t) => show(`<div class="wrap stack"><h1>${h}</h1><p>${t}</p></div>`);
 const errors = {
-  unknown_voter: ['No such stranger', 'This link isn’t on the list. Ask whoever sent it for a fresh one.'],
   unknown_host: ['That’s not the host key', 'Check the key that setup.sql printed and try the link again.'],
 };
 function fail(e) {
@@ -34,18 +33,32 @@ function fail(e) {
 }
 
 /* ---------- voter ---------- */
-async function voter(token) {
-  const s = await getState(token);
+// This browser's ballot. It's what limits each phone to one vote.
+const TOKEN = demo ? 'clint-demo-token' : 'clint-token';
+const token = {
+  get() { try { return localStorage.getItem(TOKEN); } catch { return null; } },
+  make() { const t = this.get() || [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('');
+    try { localStorage.setItem(TOKEN, t); } catch {} return t; },
+};
+const base = location.origin + location.pathname;
+const invite = d => `*A FISTFUL OF BALLOTS*\nTwo votes for Clint Eastwood: his best acting and his best directing.${d ? ` Vote by ${day(d)}.` : ''}\nCast yours, then pass it on to anyone with an opinion.\n${base}`;
+const share = d => `<div class="row"><a class="btn" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(invite(d))}">Share on WhatsApp</a><button class="btn line" id="copy">Copy the invite</button></div>`;
+const wireCopy = d => $('#copy').onclick = async () => { try { await navigator.clipboard.writeText(invite(d)); toast('Invite copied'); } catch { prompt('Copy this invite:', invite(d)); } };
+
+async function town() {
+  const t = token.get();
+  if (t) try { const s = await getState(t); return s.revealed ? doors(s.ballots) : done(t, s); }
+    catch (e) { if (e.message !== 'unknown_voter') throw e; }
+  const s = await getTown();
   if (s.revealed) return doors(s.ballots);
-  if (s.mine) return done(token, s);
-  titles(s, () => ballot(token, s));
+  titles(s, ballot);
 }
 
 function titles(s, next) {
   show(`<section class="titles"><div class="sun"></div><div class="rider">${cowboy}</div>
     <button class="link corner">Skip titles</button>
     <div class="card"><small>In honor of</small><h1>Clint Eastwood</h1><small>Actor. Director. Squinter.</small></div>
-    <div class="card"><small>Starring</small><h1>${esc(s.name)}</h1><small>as The Voter With No Name</small></div>
+    <div class="card"><small>Starring</small><h1>You</h1><small>as The Voter With No Name</small></div>
     <div class="card"><h1>A Fistful of Ballots</h1><small>Two votes: his best acting and his best directing.${s.deadline ? `<br>Vote by ${day(s.deadline)}.` : ''}</small><button class="btn dark">Choose your films</button></div></section>`);
   const cards = $$('.card'); let i = -1, t;
   const go = n => { clearTimeout(t); i = n; cards.forEach((c, k) => c.classList.toggle('on', k === i));
@@ -56,8 +69,8 @@ function titles(s, next) {
   go(calm ? 2 : 0);
 }
 
-function ballot(token, s) {
-  const v = { acting: null, directing: null, moment: '' };
+function ballot() {
+  const v = { name: '', acting: null, directing: null, moment: '' };
   const wall = cat => {
     const decades = [...new Set(LISTS[cat].map(f => Math.floor(f.year / 10) * 10))];
     show(`<div class="wrap"><h1>${CAT[cat]}</h1><p style="margin-top:1rem">${cat === 'acting'
@@ -80,33 +93,38 @@ function ballot(token, s) {
       <form class="stack"><h2><label for="m" style="font-weight:400">It made my day when…</label></h2>
       <p>Finish the line with your favorite Clint moment. Everyone’s lines and picks roll in the end credits.</p>
       <textarea id="m" maxlength="240" placeholder="…he counted to three.">${esc(v.moment)}</textarea>
-      <p>Once you cast it, your ballot is final.</p>
+      <label>Your name for the credits (other voters will see it)<input id="n" maxlength="40" required autocomplete="name" value="${esc(v.name)}"></label>
+      <p>One ballot each. Once you cast it, it’s final.</p>
       <p class="err" role="alert"></p><button class="btn">Cast my ballot</button></form></div>`);
     $$('[data-c]').forEach(b => b.onclick = () => wall(b.dataset.c));
     $('#m').oninput = e => v.moment = e.target.value;
+    $('#n').oninput = e => v.name = e.target.value;
     $('form').onsubmit = async e => {
-      e.preventDefault(); const btn = $('form .btn'); btn.disabled = true; btn.textContent = 'Casting…';
-      try { await castVote(token, { ...v, moment: v.moment.trim().replace(/^(…|\.{3})\s*/, '') }); await voter(token); }
+      e.preventDefault(); if (!v.name.trim()) { $('.err').textContent = 'Add your name so we know who to credit.'; return $('#n').focus(); }
+      const btn = $('form .btn'); btn.disabled = true; btn.textContent = 'Casting…';
+      try { await castVote(token.make(), { ...v, name: v.name.trim().replace(/\s+/g, ' '), moment: v.moment.trim().replace(/^(…|\.{3})\s*/, '') }); await town(); }
       catch (err) {
-        if (['already_voted', 'closed'].includes(err.message)) return voter(token).catch(fail);
-        btn.disabled = false; btn.textContent = 'Cast my ballot'; $('.err').textContent = 'Your ballot didn’t go through. Check your connection and try again.';
+        if (['already_voted', 'closed'].includes(err.message)) return town().catch(fail);
+        btn.disabled = false; btn.textContent = 'Cast my ballot'; $('.err').textContent = err.message === 'name_taken' ? 'Someone with that name has already voted. Add an initial so we can tell you apart.'
+          : 'Your ballot didn’t go through. Check your connection and try again.';
+        if (err.message === 'name_taken') $('#n').focus();
       }
     };
   };
   wall('acting');
 }
 
-function done(token, s) {
-  const out = s.roster.filter(r => !r.voted);
+function done(t, s) {
   show(`<div class="wrap stack"><h1>Your ballot is in, ${esc(s.name)}</h1>
-    <p>${out.length ? 'Results stay sealed until the host calls the premiere.' : 'Everyone has voted. Now the host calls the premiere.'} Keep this link: it’s your ticket to the standoff.</p>
+    <p>Results stay sealed until the host calls the premiere. Open this same link on this phone or computer to watch the standoff.</p>
     <div class="review" style="margin-top:2.2rem"><div><div class="pair">${['acting', 'directing'].map(c => byId[s.mine[c]] ? `<div><h3>${CAT[c]}</h3>${poster(byId[s.mine[c]], c)}</div>` : '').join('')}</div>
     ${s.mine.moment ? `<p style="margin-top:1.4rem">It made my day when ${esc(s.mine.moment)}</p>` : ''}</div>
-    <div><h2 style="margin-bottom:1rem">For a Few Votes More</h2>${roster(s.roster)}</div></div></div>`);
-  poll = setInterval(async () => { try { const n = await getState(token);
-    if (n.revealed) doors(n.ballots); else if (JSON.stringify(n.roster) !== JSON.stringify(s.roster)) done(token, n); } catch {} }, 20000);
+    <div class="stack"><h2>For a Few Votes More</h2><p>Know someone with an opinion on Clint? Pass it on.</p>${share(s.deadline)}
+    <h3 style="margin-top:2rem">${plural(s.roster.length)} so far</h3><ul class="roster">${s.roster.map(n => `<li><span>${esc(n)}</span></li>`).join('')}</ul></div></div></div>`);
+  wireCopy(s.deadline);
+  poll = setInterval(async () => { try { const n = await getState(t);
+    if (n.revealed) doors(n.ballots); else if (JSON.stringify(n.roster) !== JSON.stringify(s.roster)) done(t, n); } catch {} }, 20000);
 }
-const roster = r => `<ul class="roster">${r.map(x => `<li><span>${esc(x.name)}</span><strong>${x.voted ? 'Voted' : 'Still at large'}</strong></li>`).join('')}</ul>`;
 
 /* ---------- standoff ---------- */
 let ac;
@@ -196,57 +214,46 @@ function credits(ballots, back) {
 
 /* ---------- host ---------- */
 async function hostPage(key, state) {
-  const s = state || await host(key), base = location.href.split('#')[0];
-  const link = v => `${base}#v=${encodeURIComponent(v.token)}`;
-  const invite = v => `A FISTFUL OF BALLOTS\nStarring ${v.name} as The Voter With No Name.\nTwo votes for Clint: his best acting and his best directing.${s.deadline ? ` Vote by ${day(s.deadline)}.` : ''}\nThis link is yours alone: ${link(v)}`;
-  const out = s.voters.filter(v => !v.voted), run = async (a, v) => { try { const n = await host(key, a, v); hostPage(key, n); return true; } catch { toast('That didn’t save. Check your connection and try again.'); } };
+  const s = state || await host(key), n = s.voters.length;
+  const run = async (a, v) => { try { hostPage(key, await host(key, a, v)); } catch { toast('That didn’t save. Check your connection and try again.'); } };
   show(`<div class="wrap"><h1>Host’s saddlebag</h1>
-    <p style="margin-top:1rem">${s.voters.length ? `${s.voters.length - out.length} of ${s.voters.length} have voted. ` : ''}You can see who voted, but not what they picked. Keep this page’s address to yourself.</p>
-    <div class="host"><div><section class="stack"><h2>The voters</h2>
-      <form class="stack"><label>Add friends, one name per line (include yourself)<textarea id="names" style="min-height:5rem"></textarea></label><button class="btn dark">Add voters</button></form>
-      ${s.voters.length ? `<ul class="roster">${s.voters.map((v, i) => `<li><span>${esc(v.name)}<br><small>${v.voted ? 'Voted' : 'Still at large'}</small></span><button class="btn small line" data-copy="${i}">Copy invite</button><button class="link" data-rm="${i}" aria-label="Remove ${esc(v.name)}">Remove</button></li>`).join('')}</ul><p>Send each friend only their own invite. Each link holds one ballot.</p>` : '<p>Nobody’s in town yet. Add your first voters above.</p>'}</section>
-      <section class="stack"><label>Voting deadline (shown to voters, doesn’t lock the ballot)<input type="date" id="deadline" value="${esc(s.deadline || '')}"></label></section></div>
-    <div><section class="stack"><h2>For a Few Votes More</h2>${out.length ? `<p>A wanted poster for everyone who hasn’t voted.</p><canvas width="900" height="1200" role="img" aria-label="Wanted poster naming ${esc(out.map(v => v.name).join(', '))}"></canvas><button class="btn dark" id="save">Download the poster</button>` : `<p>${s.voters.length ? 'Everyone has voted. No posters needed.' : 'The wanted poster appears once you add voters.'}</p>`}</section>
+    <p style="margin-top:1rem">You can see who voted, but not what they picked. Keep this page’s address to yourself, and share the invite below instead.</p>
+    <div class="host"><div><section class="stack"><h2>Send the invite</h2><p>One link for everyone. Anyone who gets it can vote and forward it.</p>${share(s.deadline)}
+      <label>Voting deadline (shown to voters, doesn’t lock the ballot)<input type="date" id="deadline" value="${esc(s.deadline || '')}"></label></section>
+      <section class="stack"><h2>${n ? plural(n) : 'No votes yet'}</h2>${n ? `<ul class="roster">${s.voters.map((v, i) => `<li><span>${esc(v.name)}</span><button class="link" data-rm="${i}" aria-label="Remove ${esc(v.name)}’s ballot">Remove</button></li>`).join('')}</ul><p>Removing a ballot lets that person vote again.</p>` : '<p>Voters appear here once they cast a ballot.</p>'}<button class="btn small line" id="refresh">Refresh</button></section></div>
+    <div><section class="stack"><h2>For a Few Votes More</h2><p>A poster for the group chat when votes slow down.</p><canvas width="900" height="1200" role="img" aria-label="Wanted poster asking for more voters"></canvas><button class="btn dark" id="save">Download the poster</button></section>
       <section class="stack"><h2>The premiere</h2>${s.revealed
-        ? '<p>The results are open. Every voter’s link now plays the standoff.</p><div class="row"><button class="btn line" id="seal">Seal the results again</button></div>'
-        : `<p>This closes voting and turns every link into the standoff. Do it when you’re all together.</p><div class="row"><button class="btn" id="reveal" ${s.voters.length === out.length ? 'disabled' : ''}>Call the premiere</button></div>`}
+        ? '<p>The results are open. The link now plays the standoff for everyone.</p><div class="row"><button class="btn line" id="seal">Seal the results again</button></div>'
+        : `<p>This closes voting and turns the link into the standoff. Do it when you’re all together.</p><div class="row"><button class="btn" id="reveal" ${n ? '' : 'disabled'}>Call the premiere</button></div>`}
         <button class="link" id="rehearse">Rehearse the standoff with made-up votes</button></section></div></div></div>`);
-  $('form').onsubmit = async e => { e.preventDefault();
-    const names = $('#names').value.split('\n').map(n => n.trim().slice(0, 40)).filter(Boolean); if (!names.length) return;
-    $('form .btn').disabled = true; let n, left = [...names];
-    try { while (left.length) { n = await host(key, 'add', left[0]); left.shift(); } } catch { toast('Some names didn’t save. Try those again.'); }
-    if (n) await hostPage(key, n); else $('form .btn').disabled = false;
-    if (left.length) $('#names').value = left.join('\n'); };
-  $$('[data-copy]').forEach(b => b.onclick = async () => { const v = s.voters[b.dataset.copy];
-    try { await navigator.clipboard.writeText(invite(v)); toast(`Copied ${v.name}’s invite`); } catch { prompt('Copy this invite:', invite(v)); } });
-  $$('[data-rm]').forEach(b => b.onclick = () => { const v = s.voters[b.dataset.rm]; if (confirm(`Remove ${v.name}?${v.voted ? ' Their ballot is deleted too.' : ''} Their link stops working.`)) run('remove', v.token); });
+  wireCopy(s.deadline);
+  $$('[data-rm]').forEach(b => b.onclick = () => { const v = s.voters[b.dataset.rm]; if (confirm(`Delete ${v.name}’s ballot? This can’t be undone, but they can vote again.`)) run('remove', v.token); });
   $('#deadline').onchange = e => run('deadline', e.target.value);
-  if ($('#reveal')) $('#reveal').onclick = () => { if (confirm(out.length ? `${out.map(v => v.name).join(', ')} still ${out.length > 1 ? 'haven’t' : 'hasn’t'} voted. Close voting and open the results anyway?` : 'Close voting and open the results to everyone?')) run('reveal', 'true'); };
+  $('#refresh').onclick = () => run('state', null);
+  if ($('#reveal')) $('#reveal').onclick = () => { if (confirm(`Close voting with ${plural(n)} and open the results to everyone?`)) run('reveal', 'true'); };
   if ($('#seal')) $('#seal').onclick = () => run('reveal', 'false');
   $('#rehearse').onclick = () => doors(sample(), () => hostPage(key).catch(fail));
-  if ($('canvas')) { await wanted($('canvas'), out.map(v => v.name));
-    if ($('#save')) $('#save').onclick = () => $('canvas').toBlob(b => { const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'wanted.png'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }); }
+  const cv = $('canvas'); await wanted(cv, n, s.deadline);
+  if (cv.isConnected) $('#save').onclick = () => cv.toBlob(b => { const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'wanted.png'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); });
 }
 
-async function wanted(cv, names) {
+async function wanted(cv, n, deadline) {
   try { await Promise.all([document.fonts.load('80px Ultra'), document.fonts.load('700 40px "Archivo Narrow"')]); } catch {}
   const x = cv.getContext('2d'), ink = '#17100c';
   x.fillStyle = '#dcc18d'; x.fillRect(0, 0, 900, 1200); x.strokeStyle = ink; x.lineWidth = 10; x.strokeRect(34, 34, 832, 1132);
-  x.textAlign = 'center'; x.textBaseline = 'alphabetic'; x.fillStyle = ink;
-  const fit = (t, y, size, font, max = 760) => { do x.font = font.replace('$', size); while (x.measureText(t).width > max && (size -= 2) > 14); x.fillText(t, 450, y); };
-  fit('WANTED', 210, 190, '$px Ultra, serif'); fit('for failure to vote on Clint Eastwood', 275, 42, '700 $px "Archivo Narrow", sans-serif');
+  x.textAlign = 'center'; x.fillStyle = ink;
+  const show = (t, y, size, max = 760) => { do x.font = `${size}px Ultra, serif`; while (x.measureText(t).width > max && (size -= 2) > 14); x.fillText(t, 450, y); };
+  const text = (t, y, size) => { do x.font = `700 ${size}px "Archivo Narrow", sans-serif`; while (x.measureText(t).width > 760 && (size -= 2) > 14); x.fillText(t, 450, y); };
+  show('WANTED', 210, 190); text('Anyone with an opinion on Clint Eastwood', 275, 42);
   x.fillStyle = '#c5301b'; x.fillRect(90, 315, 720, 555); x.fillStyle = '#f2e0b9';
-  const shown = names.length > 12 ? [...names.slice(0, 11), `and ${names.length - 11} more`] : names, cols = shown.length > 6 ? 2 : 1, per = Math.ceil(shown.length / cols), h = Math.min(130, 500 / per);
-  shown.forEach((n, i) => { const col = Math.floor(i / per), cx = cols === 1 ? 450 : 275 + col * 350, y = 592 + (i % per - (per - 1) / 2) * h;
-    let size = h * .68; do x.font = `${size}px Ultra, serif`; while (x.measureText(n).width > (cols === 1 ? 660 : 320) && (size -= 2) > 14); x.textBaseline = 'middle'; x.fillText(n, cx, y); });
-  x.textBaseline = 'alphabetic'; x.fillStyle = ink; fit('Bounty: you buy the popcorn', 985, 62, '$px Ultra, serif');
-  fit('Your link is in your messages. Go ahead.', 1050, 42, '700 $px "Archivo Narrow", sans-serif'); fit('FOR A FEW VOTES MORE', 1120, 34, '$px Ultra, serif');
+  if (n) { show(String(n), 660, 300, 660); show(n === 1 ? 'vote so far' : 'votes so far', 790, 80, 660); }
+  else { show('Two votes', 565, 110, 660); show('each', 700, 110, 660); }
+  x.fillStyle = ink; show('For a Few Votes More', 965, 62); text(deadline ? `Vote by ${day(deadline)}` : 'Best acting. Best directing.', 1035, 44);
+  text(base.replace(/^https?:\/\//, '').replace(/\/$/, ''), 1110, 40);
 }
 
 /* ---------- start ---------- */
 addEventListener('hashchange', () => location.reload());
 if (!connected && !demo) message('The town isn’t open yet', 'The host still needs to connect the ballot box. Come back soon.');
-else if (params.get('v')) voter(params.get('v')).catch(fail);
 else if (params.get('host')) hostPage(params.get('host')).catch(fail);
-else if (demo) show(`<div class="wrap stack"><h1>The Good, the Bad and the Ballot</h1><p>Try each part of the trilogy.</p><div class="row"><a class="btn" href="#v=demo0">Vote as Dana</a><a class="btn dark" href="#host=demo">Open the host page</a></div></div>`);
-else message('You’ll need an invitation', 'Each voter has their own link. Ask the host to send you yours.');
+else town().catch(fail);

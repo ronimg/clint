@@ -25,36 +25,36 @@ export function sample() {
   return names.map((name, i) => ({ name, acting: a[i], directing: d[i], moment: MOMENTS[i] || '' }));
 }
 const load = () => JSON.parse(localStorage.getItem(KEY)) || {
-  revealed: false, deadline: null,
-  voters: sample().map((b, i) => ({ token: 'demo' + i, name: b.name, vote: i > 0 && i < 5 ? b : null })),
+  revealed: false, deadline: null, votes: sample().slice(1, 5).map((b, i) => ({ ...b, token: 'demo' + i })),
 };
 function fake(fn, a) {
   const s = load(), save = () => localStorage.setItem(KEY, JSON.stringify(s));
+  const town = { revealed: s.revealed, deadline: s.deadline, ballots: s.revealed ? s.votes : null };
+  if (fn === 'ballot_town') return town;
   if (fn === 'ballot_host') {
     if (a.p_key !== 'demo') throw new Error('unknown_host');
-    if (a.p_action === 'add') s.voters.push({ token: 'demo' + Math.random().toString(36).slice(2), name: a.p_value.trim(), vote: null });
-    if (a.p_action === 'remove') s.voters = s.voters.filter(v => v.token !== a.p_value);
+    if (a.p_action === 'remove') s.votes = s.votes.filter(v => v.token !== a.p_value);
     if (a.p_action === 'deadline') s.deadline = a.p_value || null;
     if (a.p_action === 'reveal') s.revealed = a.p_value === 'true';
     save();
-    return { revealed: s.revealed, deadline: s.deadline, voters: s.voters.map(v => ({ token: v.token, name: v.name, voted: !!v.vote })) };
+    return { revealed: s.revealed, deadline: s.deadline, voters: s.votes.map(v => ({ token: v.token, name: v.name })) };
   }
-  const me = s.voters.find(v => v.token === a.p_token);
-  if (!me) throw new Error('unknown_voter');
+  const me = s.votes.find(v => v.token === a.p_token);
   if (fn === 'ballot_cast') {
     if (s.revealed) throw new Error('closed');
-    if (me.vote) throw new Error('already_voted');
-    me.vote = { acting: a.p_acting, directing: a.p_directing, moment: a.p_moment };
+    if (me) throw new Error('already_voted');
+    if (s.votes.some(v => v.name.toLowerCase() === a.p_name.toLowerCase())) throw new Error('name_taken');
+    s.votes.push({ token: a.p_token, name: a.p_name, acting: a.p_acting, directing: a.p_directing, moment: a.p_moment });
     return save();
   }
-  return { name: me.name, revealed: s.revealed, deadline: s.deadline, mine: me.vote,
-    roster: s.voters.map(v => ({ name: v.name, voted: !!v.vote })),
-    ballots: s.revealed ? s.voters.filter(v => v.vote).map(v => ({ ...v.vote, name: v.name })) : null };
+  if (!me) throw new Error('unknown_voter');
+  return { ...town, name: me.name, mine: me, roster: s.votes.map(v => v.name) };
 }
 const call = async (fn, args) => demo ? fake(fn, args) : rpc(fn, args);
 
 export const getState = token => call('ballot_state', { p_token: token });
-export const castVote = (token, v) => call('ballot_cast', { p_token: token, p_acting: v.acting, p_directing: v.directing, p_moment: v.moment });
+export const getTown = () => call('ballot_town', {});
+export const castVote = (token, v) => call('ballot_cast', { p_token: token, p_name: v.name, p_acting: v.acting, p_directing: v.directing, p_moment: v.moment });
 export const host = (key, action = 'state', value = null) => call('ballot_host', { p_key: key, p_action: action, p_value: value });
 
 // Count one category. Unknown film ids are ignored. Everyone tied for first wins.

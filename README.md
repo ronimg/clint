@@ -12,12 +12,14 @@ A two-vote send-off for Clint Eastwood: best acting and best directing.
 
 ## Run the vote
 
-From the host page: add friends, send each one their own invite, download the wanted poster to chase
-stragglers, then call the premiere when everyone is together. You can see who has voted, not what they picked.
+Share the plain page address: anyone who has it can vote and forward it. Each browser gets one ballot, and
+names can't repeat. That stops casual double voting, not someone determined to switch browsers and names.
+From the host page you can send the invite, remove a ballot, download the wanted poster and call the premiere.
+You can see who has voted, not what they picked.
 
-Do not commit the host key or anyone's link. Friends' names and votes live in Supabase, not in this repository.
+Do not commit the host key. Voters' names and votes live in Supabase, not in this repository.
 Free Supabase projects can pause after about a week without activity; if that happens, resume it from the dashboard.
 
 ## Try it locally
 
-`python3 -m http.server 8765`, then open http://127.0.0.1:8765/?demo for a demo with made-up votes.
+`python3 -m http.server 8765`, then open http://127.0.0.1:8765/?demo for a demo with made-up votes (add `#host=demo` for its host page).
